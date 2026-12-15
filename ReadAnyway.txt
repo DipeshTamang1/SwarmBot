@@ -1,0 +1,50 @@
+Here is the complete list of Windows CMD commands to set up and run everything on your  laptop tomorrow—assuming Python and Git are already installed (or using winget in Step 1 if they aren't).
+
+1. Install System Tools (Skip if Already Installed)
+
+Run these in Command Prompt (cmd) only if your friend's laptop doesn't have Python, Git, or Arduino IDE yet:
+cmd
+winget install --id Python.Python.3.11 -e
+winget install --id Git.Git -e
+winget install --id ArduinoSA.IDE.stable -e
+Use code with caution.
+(Close and reopen CMD after installing so Windows recognizes python and git.)
+
+2. Clone Your Public Repository
+
+cmd
+cd /d D:\
+set REPO=DipeshTamang1/SwarmBot.git
+git clone https://github.com%
+Use code with caution.
+(Using set REPO=... avoids the browser link-stripping issue when copy-pasting.)
+
+3. Create Python Virtual Environment & Install Packages
+
+cmd
+cd /d D:\SwarmBot\python_server
+python -m venv venv
+venv\Scripts\pip install -r requirements.txt
+Use code with caution.
+(This automatically installs fastapi, uvicorn, opencv-contrib-python, numpy, scipy, and matplotlib.)
+
+4. Run Your Project Scripts
+
+• Launch the Web Dashboard & 3-Bot AI Server (http://localhost:8000):cmd
+cd /d D:\SwarmBot\python_server
+venv\Scripts\python server.py
+Use code with caution.
+• Generate Printable ArUco Markers (markers\print_sheet_A4.png):cmd
+cd /d D:\SwarmBot\python_server
+venv\Scripts\python generate_markers.py
+Use code with caution.
+• Plot Recorded CSV Logs (logs\*.csv):cmd
+cd /d D:\SwarmBot\python_server
+venv\Scripts\python plot_results.py
+Use code with caution.
+
+Quick Reminders 
+
+• Windows Firewall Popup: Click Allow access (with both Private and Public checked) when server.py launches so UDP telemetry on port 8889 works.
+• Same Wi-Fi Network: Connect your friend's laptop to the exact same Wi-Fi router or hotspot as your 3 ESP32 bots.
+Would you like me to save this setup checklist directly into a README.md file in your GitHub repository so you can read it right from your repo page tomorrow?
