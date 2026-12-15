@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>3-Bot Vision AI Testbed Dashboard</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 16px; }
+    h2 { margin: 0 0 12px 0; color: #38bdf8; }
+    .topbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: #1e293b; padding: 12px; border-radius: 8px; margin-bottom: 16px; }
+    button, select { padding: 8px 12px; border-radius: 6px; border: none; font-weight: 600; cursor: pointer; }
+    .btn-start { background: #22c55e; color: #052e16; }
+    .btn-estop { background: #ef4444; color: white; font-size: 15px; }
+    .btn-sec { background: #334155; color: #f8fafc; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .panel { background: #1e293b; padding: 12px; border-radius: 8px; }
+    canvas, img { width: 100%; border-radius: 6px; background: #020617; border: 1px solid #334155; }
+    .bot-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 16px; }
+    .card { background: #1e293b; padding: 12px; border-radius: 8px; border-left: 4px solid #38bdf8; }
+    .low-batt { border-left-color: #ef4444; color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <h2>3-Bot Vision-Guided AI Testbed</h2>
+
+  <div class="topbar">
+    <button class="btn-start" id="runBtn" onclick="toggleRun()">START BOTS</button>
+    <button class="btn-estop" onclick="send({action:'estop'})">E-STOP (SPACE)</button>
+
+    <label>AI Mode:
+      <select id="algoSelect" onchange="send({action:'set_algo', value:this.value})">
+        <option value="MANUAL_DRIVE">0. Manual WASD Drive (Select Bot 10/11/12)</option>
+        <option value="ASTAR_PURE_PURSUIT" selected>1. A* Pathfinding + Pure Pursuit</option>
+        <option value="HUNGARIAN_ASSIGN">2. Hungarian Optimal Task Assignment + A*</option>
+        <option value="POTENTIAL_FIELD">3. Artificial Potential Fields (Reactive)</option>
+        <option value="BOIDS_SWARM">4. Reynolds Boids Swarm Flocking</option>
+        <option value="FORMATION_FOLLOW">5. Leader-Follower Convoy (Bot 10 Leader)</option>
+        <option value="ORBIT_PATROL">6. Synchronized 120° Orbit Patrol</option>
+      </select>
+    </label>
+
+    <select id="manualBotSel" onchange="updateManualDrive()">
+      <option value="10">Manual: Bot 10</option>
+      <option value="11">Manual: Bot 11</option>
+      <option value="12">Manual: Bot 12</option>
+    </select>
+
+    <label>
+      <input type="checkbox" id="constSpeedChk" checked onchange="send({action:'toggle_const_speed', value:this.checked})" />
+      Constant Speed (6.6V Ref)
+    </label>
+
+    <label>Speed: <span id="spdVal">190</span>
+      <input type="range" id="spdSlider" min="120" max="235" value="190" oninput="document.getElementById('spdVal').innerText=this.value; send({action:'set_speed', value:parseInt(this.value)})" />
+    </label>
+
+    <button class="btn-sec" onclick="send({action:'clear_goal'})">Use Goal ArUcos</button>
+    <button class="btn-sec" id="logBtn" onclick="toggleLog()">REC CSV</button>
+    <span id="homoStatus" style="margin-left:auto; font-size:13px;">Homography: Waiting for ID 0-3...</span>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <div style="margin-bottom:6px; font-weight:600;">2D Arena Digital Twin (Click anywhere to set Goal)</div>
+      <canvas id="arenaCanvas" width="800" height="600"></canvas>
+    </div>
+    <div class="panel">
+      <div style="margin-bottom:6px; font-weight:600;">Overhead Camera Feed (ArUco Detection)</div>
+      <img src="/video_feed" alt="Overhead Camera Stream" />
+    </div>
+  </div>
+
+  <div class="bot-cards" id="botCards"></div>
+
+  <script>
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    const canvas = document.getElementById("arenaCanvas");
+    const ctx = canvas.getContext("2d");
+    let arenaW = 2000, arenaH = 1500;
+    let isRunning = false;
+    let isLogging = false;
+
+    function send(obj) { ws.send(JSON.stringify(obj)); }
+    function toggleRun() { send({action: "toggle_run", value: !isRunning}); }
+    function toggleLog() { send({action: "toggle_log", value: !isLogging}); }
+
+    const keysDown = {};
+    function updateManualDrive() {
+      if (document.getElementById("algoSelect").value !== "MANUAL_DRIVE") return;
+      const spd = parseInt(document.getElementById("spdSlider").value);
+      let l = 0, r = 0;
+      if (keysDown["KeyW"] || keysDown["ArrowUp"])    { l += spd; r += spd; }
+      if (keysDown["KeyS"] || keysDown["ArrowDown"])  { l -= spd; r -= spd; }
+      if (keysDown["KeyA"] || keysDown["ArrowLeft"])  { l -= spd * 0.65; r += spd * 0.65; }
+      if (keysDown["KeyD"] || keysDown["ArrowRight"]) { l += spd * 0.65; r -= spd * 0.65; }
+      const botId = parseInt(document.getElementById("manualBotSel").value);
+      send({action: "manual_drive", bot_id: botId, pwm_l: Math.round(l), pwm_r: Math.round(r)});
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") { send({action: "estop"}); return; }
+      if (!keysDown[e.code]) { keysDown[e.code] = true; updateManualDrive(); }
+    });
+    window.addEventListener("keyup", (e) => {
+      delete keysDown[e.code]; updateManualDrive();
+    });
+
+    canvas.addEventListener("click", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * arenaW;
+      const y = ((e.clientY - rect.top) / rect.height) * arenaH;
+      send({action: "set_goal", x, y});
+    });
+
+    ws.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+      isRunning = data.running;
+      isLogging = data.logging;
+      arenaW = data.arena.w; arenaH = data.arena.h;
+
+      const runBtn = document.getElementById("runBtn");
+      runBtn.innerText = isRunning ? "PAUSE BOTS" : "START BOTS";
+      runBtn.style.background = isRunning ? "#f59e0b" : "#22c55e";
+
+      const logBtn = document.getElementById("logBtn");
+      logBtn.innerText = isLogging ? "STOP REC ●" : "REC CSV";
+      logBtn.style.background = isLogging ? "#ef4444" : "#334155";
+
+      document.getElementById("homoStatus").innerText = data.homography_ready
+        ? "Homography: LOCKED (ID 0-3)" : "Homography: Searching ID 0-3...";
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const sx = canvas.width / arenaW, sy = canvas.height / arenaH;
+
+      Object.entries(data.obstacles).forEach(([id, [ox, oy]]) => {
+        ctx.fillStyle = "rgba(239, 68, 68, 0.35)";
+        ctx.beginPath(); ctx.arc(ox * sx, oy * sy, 180 * sx, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#fca5a5"; ctx.fillText(`Obs ${id}`, ox * sx - 16, oy * sy + 4);
+      });
+
+      Object.entries(data.physical_goals).forEach(([id, [gx, gy]]) => {
+        ctx.fillStyle = "#22c55e";
+        ctx.beginPath(); ctx.arc(gx * sx, gy * sy, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.fillText(`Goal ${id}`, gx * sx - 18, gy * sy - 18);
+      });
+      if (data.virtual_goal) {
+        const [vx, vy] = data.virtual_goal;
+        ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(vx * sx, vy * sy, 16, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      const colors = {"10": "#38bdf8", "11": "#a855f7", "12": "#facc15"};
+      let cardsHtml = "";
+
+      Object.entries(data.bots).forEach(([id, b]) => {
+        const col = colors[id] || "#fff";
+        if (b.path && b.path.length > 1) {
+          ctx.strokeStyle = col; ctx.lineWidth = 2;
+          ctx.beginPath();
+          b.path.forEach(([px, py], i) => i === 0 ? ctx.moveTo(px * sx, py * sy) : ctx.lineTo(px * sx, py * sy));
+          ctx.stroke();
+        }
+        if (b.visible) {
+          ctx.fillStyle = col;
+          ctx.beginPath(); ctx.arc(b.x * sx, b.y * sy, 14, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(b.x * sx, b.y * sy);
+          ctx.lineTo((b.x + 90 * Math.cos(b.theta)) * sx, (b.y + 90 * Math.sin(b.theta)) * sy);
+          ctx.stroke();
+        }
+        cardsHtml += `
+          <div class="card ${b.low_batt ? 'low-batt' : ''}">
+            <strong>Bot ID ${id}</strong> (${b.online ? 'UDP Online' : 'Offline'})<br/>
+            2S Battery: <b>${b.v_batt.toFixed(2)} V</b> ${b.low_batt ? '⚠️ LOW' : ''}<br/>
+            Pose: (${b.x}, ${b.y}) mm | ${(b.theta * 180 / Math.PI).toFixed(0)}°
+          </div>`;
+      });
+      document.getElementById("botCards").innerHTML = cardsHtml;
+    };
+  </script>
+</body>
+</html>
